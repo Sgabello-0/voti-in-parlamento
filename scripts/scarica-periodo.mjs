@@ -54,8 +54,22 @@ const cartellaCache = path.join(radice, 'data', 'raw');
 const senzaCache = (endpoint, query) => sparql(endpoint, query, { cartellaCache, aggiorna: true });
 const parametri = { legislatura: Number(opz.legislatura), dal: opz.dal, al: opz.al, soloImportanti: !!opz.importanti };
 let elenco = [];
-if (rami.includes('camera')) elenco.push(...(await elencoCamera(parametri, senzaCache)));
-if (rami.includes('senato')) elenco.push(...(await elencoSenato(parametri, senzaCache)));
+// Se la fonte di un ramo non risponde (manutenzione, blocco, errore del server) si va avanti con
+// l'altro: il problema finisce negli avvisi e nel riepilogo, e non blocca tutto l'aggiornamento.
+const nonDisponibili = [];
+for (const ramo of rami) {
+  try {
+    elenco.push(...(await (ramo === 'camera' ? elencoCamera : elencoSenato)(parametri, senzaCache)));
+  } catch (e) {
+    nonDisponibili.push(`${ramo === 'camera' ? 'Camera' : 'Senato'}: ${e.message.split('\n')[0]}`);
+    console.log(`[${ramo}] la fonte non risponde, salto questo ramo: ${e.message.split('\n')[0]}`);
+  }
+}
+if (nonDisponibili.length === rami.length) {
+  scriviRiepilogo([`Nessuna fonte disponibile:`, ...nonDisponibili.map((x) => `- ${x}`)]);
+  console.error('Nessuna fonte disponibile: niente da fare.');
+  process.exit(1);
+}
 const totaleTrovate = elenco.length;
 if (opz.soloFinali) elenco = elenco.filter((v) => v.finale);
 if (opz.importanti) elenco = elenco.filter((v) => v.finale || v.fiducia);
@@ -93,8 +107,11 @@ async function scaricaRamo(ramo) {
       console.log(`${etichetta} ok — ${r.votazione.titolo.slice(0, 90)}${r.nuoviGruppi.length ? `  (gruppi nuovi: ${r.nuoviGruppi.join(', ')})` : ''}`);
     } catch (e) {
       const messaggio = e instanceof ErroreDati ? e.message : `errore imprevisto: ${e.message}`;
-      esito.errori.push(`${etichetta}: ${messaggio.split('\n')[0]}`);
-      console.log(`${etichetta} ERRORE — ${messaggio.split('\n')[0]}`);
+      // Prima riga + i primi dettagli (es. "parlamentare senza gruppo: …"), così il motivo si legge nel log.
+      const righe = messaggio.split('\n').map((r) => r.trim()).filter(Boolean);
+      const motivo = righe.slice(0, 4).join(' ').slice(0, 400);
+      esito.errori.push(`${etichetta}: ${motivo}`);
+      console.log(`${etichetta} ERRORE — ${motivo}`);
       // Il server ci rifiuta (403 accesso negato, 429 troppe richieste): smetto di interrogarlo.
       if (/HTTP (403|429)\b/.test(messaggio)) {
         const restanti = daFare.length - i - 1;
@@ -111,3 +128,21 @@ console.log(`\nScaricate ${esito.scaricate}, già presenti ${esito.presenti}, sa
 for (const s of esito.saltate) console.log(`  saltata: ${s}`);
 for (const e of esito.errori) console.log(`  errore: ${e}`);
 if (esito.scaricate) console.log('\nRicorda: npm run build per rigenerare il sito; compila in data/gruppi.json ordine e colore degli eventuali gruppi nuovi.');
+
+// Riepilogo per GitHub Actions (avvisi visibili nella pagina del run, che resta verde se almeno
+// una fonte ha risposto) e righe per chi lo lancia a mano.
+for (const x of nonDisponibili) {
+  console.log(`\nATTENZIONE: fonte non disponibile — ${x}`);
+  if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Fonte non disponibile::${x}`);
+}
+scriviRiepilogo([
+  `Votazioni: scaricate ${esito.scaricate}, già presenti ${esito.presenti}, saltate ${esito.saltate.length}, con errori ${esito.errori.length}.`,
+  ...nonDisponibili.map((x) => `- ⚠️ Fonte non disponibile — ${x}`),
+  ...esito.errori.slice(0, 30).map((x) => `- errore: ${x}`),
+]);
+
+/** Scrive righe nel riepilogo del run di GitHub Actions (se c'è). */
+function scriviRiepilogo(righe) {
+  if (!process.env.GITHUB_STEP_SUMMARY) return;
+  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Aggiornamento ${new Date().toISOString().slice(0, 10)}\n\n${righe.join('\n')}\n\n`);
+}

@@ -265,6 +265,11 @@ mancava qualche dato) e, **solo se ce ne sono di nuove**, le salva nel repositor
 sito e lo pubblica sul progetto Firebase `voti-in-parlamento`. Si può lanciare anche a mano
 dalla scheda "Actions" del repository ("Run workflow").
 
+Se la fonte di un ramo non risponde (es. dicembre 2026: endpoint SPARQL della Camera "sospeso per
+manutenzione"), l'aggiornamento salta quel ramo e continua con l'altro; nella pagina del run
+compare un avviso "Fonte non disponibile" e, nel riepilogo, il motivo di ogni votazione scartata.
+Il run fallisce (rosso) solo se non risponde nessuna delle due fonti.
+
 Serve, una volta sola, un account di servizio di Firebase salvato come segreto del repository
 (`FIREBASE_SERVICE_ACCOUNT_VOTI_IN_PARLAMENTO`). Il modo più semplice per crearlo:
 
